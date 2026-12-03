@@ -5,8 +5,8 @@ datasets. `env.sh` sets the paths (`HF_HOME`, `UV_CACHE_DIR`, `OPENPI_DATA_HOME`
 your home directory's caches. Delete the repository folder and everything is gone.
 
 ## Requirements
-- Linux with an NVIDIA GPU and driver (tested: Ubuntu 22.04, RTX A4000 16 GB, driver with CUDA 12.x support).
-  PushT training needs about 12 GB of GPU memory; OpenVLA in bf16 needs 15.8 GB (fits on a 16 GB card, just).
+- Linux with an NVIDIA GPU and driver (tested: Ubuntu 22.04, RTX A4000 16 GB, NVIDIA driver 580).
+  Measured peak GPU memory: PushT training 11.4 GB, OpenVLA in bf16 15.8 GB.
 - [`uv`](https://docs.astral.sh/uv/) (installs the right Python versions by itself), `git`, `ffmpeg` (videos).
 - Disk: about 30 GB for the environments, plus about 30 GB for the LIBERO checkpoints.
 - No CUDA compiler is needed: every GPU package comes as a prebuilt wheel.
