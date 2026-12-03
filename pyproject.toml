@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "robot-policy-evaluation"
+version = "0.1.0"
+description = "Reproducible experiments on robot policies and their action representations (Diffusion Policy, flow matching, OpenVLA, pi0.5) on PushT and LIBERO."
+readme = "README.md"
+license = { file = "LICENSE" }
+# The main environment. OpenVLA, OpenPI and the LIBERO simulator need other Python and package versions and get
+# their own environments (scripts/setup/). The shared code in src/ uses only the standard library, so those
+# environments import it through PYTHONPATH (set by env.sh), down to Python 3.8.
+requires-python = ">=3.12,<3.13"
+# Direct dependencies, pinned to the versions the published results were produced with; uv.lock pins the rest.
+dependencies = [
+    "lerobot[pusht,smolvla,training,libero]==0.7.0",
+    "torch==2.11.0",
+    "torchvision==0.26.0",
+    "diffusers==0.39.0",
+    "transformers==5.22.2",
+    "huggingface-hub==1.33.0",
+    "numpy==2.2.6",
+    "scipy==1.18.1",
+    "pandas==2.3.3",
+    "pyarrow==26.0.1",
+    "matplotlib==3.11.2",
+    "lerobot-policy-diffusion-fm",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "ruff", "pre-commit"]
+
+[tool.uv]
+default-groups = ["dev"]
+# Indirect dependencies held at the versions the published results were produced with.
+constraint-dependencies = [
+    "cuda-bindings==12.9.7",
+    "cuda-pathfinder==1.6.0",
+    "filelock==4.2.4",
+    "markupsafe==3.0.3",
+    "regex==2026.11.30",
+    "setuptools==78.1.0",
+    "wandb==0.31.2",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+lerobot-policy-diffusion-fm = { path = "packages/lerobot_policy_diffusion_fm", editable = true }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+# The shared code in src/ also runs in the Python 3.8 LIBERO environment.
+target-version = "py38"
+extend-exclude = ["third_party"]
+
+[tool.ruff.lint]
+# https://docs.astral.sh/ruff/rules/
+select = ["B", "E4", "E7", "E9", "F", "I", "W"]

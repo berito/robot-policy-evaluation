@@ -1,0 +1,8 @@
+[submodule "third_party/openpi"]
+	path = third_party/openpi
+	url = https://github.com/Physical-Intelligence/openpi.git
+	ignore = untracked
+[submodule "third_party/openvla"]
+	path = third_party/openvla
+	url = https://github.com/openvla/openvla.git
+	ignore = untracked

@@ -1,0 +1,29 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        # 3.8: the LIBERO environment imports the shared code; 3.12: the main environment.
+        python-version: ["3.8", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install pytest numpy ruff==0.17.6
+      - name: Lint and format (same rules as pre-commit)
+        if: matrix.python-version == '3.12'
+        run: ruff check . && ruff format --check .
+      - name: Unit tests
+        run: python -m pytest -q
+      - name: Every Python file compiles
+        run: python -m compileall -q src tests scripts/libero/openvla_eval.py scripts/libero/pi05_eval.py scripts/libero/random_action_rollout.py
+      - name: Every shell script parses
+        if: matrix.python-version == '3.12'
+        run: for f in env.sh $(git ls-files '*.sh'); do bash -n "$f" || exit 1; done
