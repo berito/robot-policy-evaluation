@@ -1,0 +1,561 @@
+\documentclass[10pt,journal]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../images/}}
+
+\newcommand{\pizero}{$\pi_0$}
+\newcommand{\pifive}{$\pi_{0.5}$}
+
+\begin{document}
+
+\title{What Action Representations Cost and Buy:\\
+A Controlled Study of Regression, Tokens, Diffusion and Flow Matching for Robot Policies}
+
+\author{Mohammed~Sraj%
+\thanks{M. Sraj is with Addis Ababa University, Addis Ababa, Ethiopia.
+Code and data: \url{https://github.com/berito/robot-policy-evaluation}.}}
+
+\markboth{Technical Report, December 2026}{Sraj: What Action Representations Cost and Buy}
+
+\maketitle
+
+\begin{abstract}
+Current robot policies differ most in how they produce actions: OpenVLA decodes discretized action tokens,
+Diffusion Policy denoises an action chunk, and \pizero{} and \pifive{} integrate a learned flow. This report
+studies that choice with the rest of the policy held fixed. In a two-path toy task with a bimodal demonstration set, mean-squared-error regression
+collides with the obstacle in 100\% of 500 samples, while tokens, diffusion and flow matching collide in 0.2\%,
+1.2\% and 2.8\%. On PushT, a Diffusion Policy trained from scratch reaches 61.3\% success (92/150, 95\% Wilson
+interval 53.3\% to 68.8\%); replacing only its DDPM head with a flow-matching head gives 60.7\% with 10 Euler
+steps, with no difference detected by an exact paired McNemar test ($p=1.0$), at 103\,ms instead of 1{,}098\,ms
+per action chunk. Below five integration steps, flow matching loses success (47.3\% to 49.3\%). Executing one action per predicted chunk instead of eight lowers success by 24 points (one seed, $p=0.023$, a
+post-hoc test). Across all 1{,}693 LIBERO demonstrations, FAST tokenization needs 4 to 5 times fewer tokens than
+256-bin discretization at a larger reconstruction error (0.017 against 0.0023). The report also compares the
+RLDS and LeRobot storage formats, traces one forward pass through three policies, and describes an evaluation
+of OpenVLA and \pifive{} on LIBERO-Spatial with the authors' own code on a single 16\,GB GPU, which is in
+progress. Every success rate is reported with a 95\% interval, and settings evaluated on the same episodes are
+compared episode by episode.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Imitation learning, action representation, diffusion policy, flow matching, vision-language-action models,
+reproducibility.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+A visuomotor policy maps observations to actions, and the way it represents those actions decides much of its
+behavior. Regression with a mean-squared-error loss predicts the conditional mean, which is not a valid action
+when the demonstrations contain several distinct solutions. Three alternatives are in current use. Autoregressive
+models discretize each action dimension into bins and decode them as tokens, which lets a pretrained language
+model act as a policy without a new output head \cite{zitkovich2023rt2,kim2024openvla}. Diffusion models sample
+an action sequence by iterative denoising \cite{chi2023diffusion,ho2020ddpm}. Flow matching learns a velocity
+field that transports noise to actions and samples it with a few integration steps
+\cite{lipman2023flow,black2024pi0,pi2025pi05}. Most of these policies also predict a chunk of future actions and
+execute part of it before predicting again \cite{zhao2023act,chi2023diffusion}.
+
+Published comparisons between these choices usually change several things at once: the backbone, the
+pretraining data, the inputs and the action head. This technical report varies the action representation with the rest of the
+policy fixed, and measures inference cost and task success for each setting. Section~\ref{sec:background} summarizes the
+background and Section~\ref{sec:heads} defines the four action heads. Section~\ref{sec:protocol} defines the
+evaluation protocol. Section~\ref{sec:toy} isolates the multimodality argument on a toy problem.
+Section~\ref{sec:pusht} replaces the action head of a trained Diffusion Policy and measures the effect of the
+number of sampling steps and of the execution horizon. Sections~\ref{sec:tokens} and~\ref{sec:formats} study
+action tokenization and data storage on LIBERO \cite{liu2023libero}. Section~\ref{sec:internals} traces the
+forward pass of three policies, and Section~\ref{sec:libero} describes the LIBERO evaluation of OpenVLA and
+\pifive{}, which is in progress.
+
+\section{Background}
+\label{sec:background}
+
+Behavioral cloning with a unimodal output fails on multimodal demonstrations. Energy-based policies
+\cite{florence2021ibc}, discretized actions with an offset correction \cite{shafiullah2022bet} and diffusion
+over action sequences \cite{chi2023diffusion} were proposed to address this. Vision-language-action models
+built on a language-model decoder bin each action dimension into 256 tokens \cite{zitkovich2023rt2,kim2024openvla};
+FAST replaces per-dimension bins with a compressed frequency-domain code \cite{pertsch2025fast}. \pizero{} and
+\pifive{} attach a flow-matching action expert to the vision-language backbone \cite{black2024pi0,pi2025pi05},
+based on flow matching and rectified flow \cite{lipman2023flow,liu2023rectified}.
+
+Action chunking predicts several future actions at once. ACT executes chunks with temporal ensembling
+\cite{zhao2023act}, and Diffusion Policy executes part of each chunk before predicting again
+\cite{chi2023diffusion}. OpenVLA-OFT changes OpenVLA's decoding, action representation and chunking and
+evaluates the changes on LIBERO \cite{kim2025oft}.
+
+Success rates from a few dozen episodes carry wide uncertainty, and point estimates alone can reverse a
+conclusion \cite{agarwal2021precipice}. For this reason every rate in this report is given with a binomial
+interval, and settings are compared on shared episodes with a paired test.
+
+\section{Action Heads}
+\label{sec:heads}
+
+Let $o$ denote the observation and $A \in \mathbb{R}^{H \times d}$ a chunk of $H$ actions of dimension $d$,
+normalized to $[-1,1]$. The four heads differ in the training objective and in how an action chunk is
+produced at inference.
+
+\textit{Regression} trains a network $f_\theta$ with
+\begin{equation}
+\mathcal{L}_{\mathrm{reg}} = \mathbb{E}\,\lVert A - f_\theta(o) \rVert_2^2 ,
+\end{equation}
+whose minimizer is the conditional mean $\mathbb{E}[A \mid o]$. When the demonstrations for one observation
+fall into separate modes, the mean can lie between them.
+
+\textit{Tokens.} Each scalar action value $a \in [-1,1]$ is mapped to one of $B$ uniform bins,
+\begin{equation}
+c = \min\!\left(\left\lfloor \tfrac{(a+1)B}{2} \right\rfloor,\, B-1\right),
+\end{equation}
+and a sequence model is trained with cross-entropy to predict the codes autoregressively, one code per
+decoding step. Sampling from the predicted categorical distributions can represent several modes; a chunk
+costs $H d$ sequential decoding steps, and the quantization error is at most $1/B$.
+
+\textit{Diffusion.} DDPM \cite{ho2020ddpm} corrupts a chunk with Gaussian noise
+$\epsilon \sim \mathcal{N}(0, I)$ at step $k$ of a fixed schedule,
+$A_k = \sqrt{\bar\alpha_k}\,A + \sqrt{1-\bar\alpha_k}\,\epsilon$, and trains a noise predictor with
+\begin{equation}
+\mathcal{L}_{\mathrm{DDPM}} = \mathbb{E}_{k,\epsilon}\,\lVert \epsilon - \epsilon_\theta(A_k, k, o) \rVert_2^2 .
+\end{equation}
+Sampling starts from noise and applies the learned reverse step $K$ times, one network evaluation per step.
+DDIM \cite{song2021ddim} uses the same network with a deterministic sampler that can skip steps.
+
+\textit{Flow matching.} With the linear path $A_t = (1-t)\,\epsilon + t\,A$, $t \in [0,1]$, the target
+velocity is $A - \epsilon$ and the network is trained with \cite{lipman2023flow,liu2023rectified}
+\begin{equation}
+\mathcal{L}_{\mathrm{FM}} = \mathbb{E}_{t,\epsilon}\,\lVert v_\theta(A_t, t, o) - (A - \epsilon) \rVert_2^2 .
+\end{equation}
+Sampling integrates the learned velocity from $t=0$ to $t=1$ with $N$ Euler steps,
+\begin{equation}
+A_{t+1/N} = A_t + \tfrac{1}{N}\, v_\theta(A_t, t, o), \qquad A_0 = \epsilon .
+\end{equation}
+With $N=1$ the sample is $\epsilon + v_\theta(\epsilon, 0, o)$. At $t=0$ the velocity that minimizes
+$\mathcal{L}_{\mathrm{FM}}$ is $\mathbb{E}[A \mid o] - \epsilon$, so a single step returns the conditional
+mean, the same output as regression.
+
+\section{Evaluation Protocol}
+\label{sec:protocol}
+
+All experiments run on one NVIDIA RTX A4000 (16\,GB) under Ubuntu 22.04, with Python 3.12, PyTorch 2.11 and
+LeRobot 0.7.0 \cite{cadene2024lerobot}, except the LIBERO models, which run in the environments pinned by their
+authors.
+
+\textit{Success rates.} A success rate $\hat p = k/n$ is reported with the 95\% Wilson score interval
+\cite{wilson1927},
+\begin{equation}
+\frac{\hat p + \frac{z^2}{2n} \pm z\sqrt{\frac{\hat p(1-\hat p)}{n} + \frac{z^2}{4n^2}}}{1+\frac{z^2}{n}},
+\qquad z = 1.96,
+\end{equation}
+which stays inside $[0,1]$ and keeps its coverage for small $n$ and rates near 0 or 1.
+
+\textit{Paired comparisons.} An evaluation seed fixes the initial state of every episode, so all settings of
+one experiment run on the same episodes. Two settings are compared with an exact McNemar test
+\cite{mcnemar1947}, which uses only the discordant episodes, those solved by one setting and not the other.
+Under the null hypothesis the discordant episodes split evenly, so the two-sided $p$-value is a binomial tail
+probability with success probability $1/2$. This test is more sensitive than comparing two independent
+intervals, because the variation shared by both settings cancels.
+
+\textit{Hypotheses.} For the PushT sweeps, the hypotheses and the decision rule were written down before the
+results were seen. Tests added afterwards are marked as post hoc.
+
+\textit{Latency.} Latency is the median time of one action-chunk prediction on the GPU at batch size 1. It
+excludes the simulator and pre-processing.
+
+\section{Action Representations on a Bimodal Toy Task}
+\label{sec:toy}
+
+A point moves from $(0,-1)$ to $(0,+1)$ around a circular obstacle at the origin. Half of the demonstrations
+pass on the left and half on the right, and the start position carries no information about the side. Four
+output heads are trained on the same data, with the same multilayer perceptron size and number of training
+steps, and each head draws 500 trajectories:
+\begin{itemize}
+\item regression with a mean-squared-error loss;
+\item autoregressive tokens, with 64 bins per coordinate and 32 tokens per chunk of 16 waypoints;
+\item DDPM diffusion with 100 sampling steps \cite{ho2020ddpm};
+\item flow matching with 10 Euler steps \cite{lipman2023flow}.
+\end{itemize}
+
+Table~\ref{tab:toy} and Fig.~\ref{fig:toy} show the result. Regression predicts the average of the two modes
+and drives into the obstacle in every sample. The other three heads keep both modes with a near even split.
+The number of sampling steps matters for the two iterative heads (Fig.~\ref{fig:toysteps}). With one step,
+flow matching returns the conditional mean, like regression, and 89\% of its samples end in the middle;
+diffusion with one step returns little more than noise and misses the goal by 1.7 units. With two steps both
+collide in about 30\% of samples, with five steps 7\% (flow) and 12\% (diffusion), and with 20 steps 1\% to
+3\%.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Bimodal toy task: 500 sampled trajectories per head}
+\label{tab:toy}
+\begin{tabular}{lccc}
+\toprule
+Head & Used in & Collide & Left / right \\
+\midrule
+Regression & regression & 100\% & 0\% / 0\% \\
+Tokens (64 bins) & OpenVLA, RT-2 & 0.2\% & 50\% / 50\% \\
+DDPM (100 steps) & Diffusion Policy & 1.2\% & 47\% / 52\% \\
+Flow (10 steps) & \pizero, \pifive & 2.8\% & 47\% / 51\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\linewidth]{action_representations_trajectories.png}
+\caption{Demonstrations and 500 sampled trajectories per head on the bimodal toy task. The grey disc is the
+obstacle.}
+\label{fig:toy}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\linewidth]{action_representations_sampling_steps.png}
+\caption{Effect of the number of sampling steps on DDPM diffusion (top) and flow matching (bottom), with the
+same network size.}
+\label{fig:toysteps}
+\end{figure*}
+
+\section{Diffusion and Flow-Matching Heads on PushT}
+\label{sec:pusht}
+
+\subsection{Task and Policy}
+In PushT, a round end effector pushes a T-shaped block onto a target pose. The observation is a $96\times96$
+RGB top-down image and the 2-D agent position; the action is a 2-D target position at 10\,Hz, and an episode
+ends after 300 steps or on success. The training data are the 206 human demonstrations of
+\texttt{lerobot/pusht} (25{,}650 frames). Fig.~\ref{fig:tasks} shows one frame of PushT and of LIBERO.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{tasks_pusht_libero.png}
+\caption{The two tasks. Left: PushT, one frame of a human demonstration from \texttt{lerobot/pusht}
+($96\times96$ observation); the grey T is the block, the green T the target pose and the blue disc the end
+effector. Right: LIBERO-Spatial, third-person camera ($256\times256$) after the $180^{\circ}$ rotation used by
+both evaluation scripts.}
+\label{fig:tasks}
+\end{figure}
+
+
+The policy follows the released LeRobot Diffusion Policy \cite{chi2023diffusion}: a ResNet-18 encoder
+\cite{he2016resnet} with group normalization trained from scratch, an $84\times84$ crop, a spatial softmax with
+32 keypoints, two observation steps, and a 1-D convolutional U-Net conditioned through FiLM \cite{perez2018film}
+on a 132-dimensional vector of image and state features. It predicts a chunk of 16 actions, of which 8 are
+executed before the next prediction. The model has 263\,M parameters, 252\,M of them in the U-Net. Training runs
+for 50{,}000 steps with batch size 64 and Adam (learning rate $10^{-4}$, cosine schedule, 500 warm-up steps);
+it takes 2.2\,h and 11.4\,GB of GPU memory. Evaluation uses three seeds of 50 episodes each.
+
+Table~\ref{tab:hparams} lists the settings.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{PushT training and evaluation settings}
+\label{tab:hparams}
+\begin{tabular}{ll}
+\toprule
+Setting & Value \\
+\midrule
+Data & \texttt{lerobot/pusht}, 206 demonstrations \\
+Image encoder & ResNet-18, group norm, from scratch \\
+Image crop & $84\times84$ (random in training, center at test) \\
+Observation steps & 2 \\
+Chunk length / executed & 16 / 8 actions \\
+Denoiser & 1-D conditional U-Net, FiLM \\
+Parameters & 263\,M (U-Net 252\,M, encoder 11\,M) \\
+DDPM & 100 training steps, $\epsilon$-prediction \\
+Optimizer & Adam, lr $10^{-4}$, cosine, 500 warm-up \\
+Batch size / steps & 64 / 50{,}000 \\
+Training seed & 1000 \\
+Training time / memory & 2.2\,h / 11.4\,GB \\
+Evaluation & 3 seeds $\times$ 50 episodes, 300-step limit \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The flow-matching variant keeps the data, encoder, U-Net, chunk sizes, number of steps and training seed, and
+changes only the head. The DDPM head predicts the added noise and samples with 100 reverse steps. The
+flow-matching head predicts the velocity along the straight path from noise to the action chunk and samples
+with Euler integration, as in \pizero{} and \pifive{}. It is implemented as a LeRobot policy plugin. DDIM
+\cite{song2021ddim} sampling of the diffusion head is included as the usual way to shorten diffusion sampling
+without retraining.
+
+\subsection{Results}
+Table~\ref{tab:heads} and Fig.~\ref{fig:heads} give success and latency for both heads. Two hypotheses were
+fixed in advance. H-a states that flow matching with 10 steps is not worse than DDPM with 100 steps, accepted if
+its success is at least as high or the McNemar test gives $p \geq 0.05$. H-b states that it is about ten times
+faster per chunk, accepted if the ratio is at least 8.
+
+Both held. Flow matching with 10 steps solved 91 of 150 episodes and DDPM with 100 steps 92; the two settings
+disagree on 71 episodes, split 35 to 36 ($p=1.0$, Table~\ref{tab:paired}). No difference was detected, which
+is not evidence of equality: with 150 episodes, differences of a few points cannot be excluded. The speed-up is
+$10.6\times$ (103\,ms against 1{,}098\,ms). Latency depends only on the number of network evaluations, and at
+equal step counts the two heads cost the same. Flow matching keeps its success at 5 to 10 steps; at 1 and 2 steps it drops to 49.3\% and 47.3\%. In this setup DDPM with 10 strided steps also
+showed no detectable loss (58.0\%, $p=0.72$ against flow matching with 10 steps), so the gain over a shortened
+diffusion sampler is small and not significant.
+
+\begin{table*}[t]
+\centering
+\caption{PushT: success over 3 seeds $\times$ 50 episodes and latency per action chunk}
+\label{tab:heads}
+\begin{tabular}{llrccr}
+\toprule
+Head & Sampler & Steps & Success & 95\% interval & Latency \\
+\midrule
+Flow matching & Euler & 1 & 49.3\% (74/150) & 41\% to 57\% & 13\,ms \\
+Flow matching & Euler & 2 & 47.3\% (71/150) & 40\% to 55\% & 23\,ms \\
+Flow matching & Euler & 5 & 62.0\% (93/150) & 54\% to 69\% & 54\,ms \\
+Flow matching & Euler & 10 & 60.7\% (91/150) & 53\% to 68\% & 103\,ms \\
+Flow matching & Euler & 25 & 56.0\% (84/150) & 48\% to 64\% & 266\,ms \\
+Flow matching & Euler & 100 & 62.0\% (93/150) & 54\% to 69\% & 1{,}091\,ms \\
+Diffusion & DDIM & 10 & 53.3\% (80/150) & 45\% to 61\% & 111\,ms \\
+Diffusion & DDPM & 10 & 58.0\% (87/150) & 50\% to 66\% & 113\,ms \\
+Diffusion & DDPM & 25 & 56.7\% (85/150) & 49\% to 64\% & 278\,ms \\
+Diffusion & DDPM & 50 & 56.7\% (85/150) & 49\% to 64\% & 565\,ms \\
+Diffusion & DDPM & 100 & 61.3\% (92/150) & 53\% to 69\% & 1{,}098\,ms \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Paired comparisons on the same 150 PushT episodes (exact McNemar test)}
+\label{tab:paired}
+\begin{tabular}{lcccc}
+\toprule
+Comparison & Difference & Only first solved & Only second solved & $p$ \\
+\midrule
+Flow 10 vs.\ DDPM 100 & $-0.7$ points & 35 & 36 & 1.00 \\
+Flow 10 vs.\ DDPM 10 & $+2.7$ points & 37 & 33 & 0.72 \\
+Flow 10 vs.\ DDIM 10 & $+7.3$ points & 43 & 32 & 0.25 \\
+Flow 100 vs.\ DDPM 100 & $+0.7$ points & 35 & 34 & 1.00 \\
+Flow 5 vs.\ DDPM 100 & $+0.7$ points & 38 & 37 & 1.00 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\linewidth]{pusht_flow_vs_diffusion.png}
+\caption{PushT with the same policy and two action heads: success with 95\% intervals (left) and time per
+action chunk (right, log scale) against the number of sampling steps.}
+\label{fig:heads}
+\end{figure*}
+
+\subsection{Execution Horizon}
+The trained policy executes 8 of its 16 predicted actions before predicting again. Changing this number at
+inference time, with the trained DDPM head and 100 steps, gives the results in Table~\ref{tab:horizon} and Fig.~\ref{fig:horizon} (one seed,
+50 episodes). The prediction made in advance was that re-planning more often would react sooner to contact and
+would not hurt. The opposite was observed: executing a single action per chunk lowered success by 24 points
+against the trained value of 8. The interval rule fixed before the sweep did not detect this, because the
+intervals overlap; the exact McNemar test on the shared episodes, added after the sweep, gives $p=0.023$. With
+one seed and a post-hoc test, this result is a lead for a follow-up experiment rather than a finding. A
+plausible explanation, not tested here, is that consecutive chunks sampled from a multimodal policy need not
+agree, so frequent re-planning can switch between modes in mid-motion.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\linewidth]{pusht_execution_horizon.png}
+\caption{PushT: success against the number of actions executed from each predicted chunk of 16 (seed 1000,
+50 episodes, 95\% Wilson intervals). The policy was trained to execute 8.}
+\label{fig:horizon}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{PushT: actions executed per predicted chunk (seed 1000, 50 episodes)}
+\label{tab:horizon}
+\begin{tabular}{rcccc}
+\toprule
+Executed & Success & 95\% interval & vs.\ 8 & $p$ \\
+\midrule
+1 & 40.0\% (20/50) & 27.6\% to 53.8\% & $-24$ points & 0.023 \\
+4 & 44.0\% (22/50) & 31.2\% to 57.7\% & $-20$ points & 0.053 \\
+8 (trained) & 64.0\% (32/50) & 50.1\% to 75.9\% & & \\
+15 & 52.0\% (26/50) & 38.5\% to 65.2\% & $-12$ points & 0.33 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Action Tokenization on LIBERO}
+\label{sec:tokens}
+
+A token-based policy pays one decoding step per token, so the token count of an action chunk sets its
+inference cost. Two tokenizers are compared on all 1{,}693 LIBERO demonstrations of \texttt{lerobot/libero},
+split 80/20 by episode, with errors measured on the held-out split in normalized units ($[-1,1]$ spans the 1st
+to 99th percentile). OpenVLA-style binning maps each of the 7 action dimensions to one of 256 bins
+\cite{kim2024openvla}. FAST applies a discrete cosine transform over time to each dimension and compresses the
+quantized coefficients with byte-pair encoding \cite{pertsch2025fast}.
+
+Binning costs 7 tokens per step regardless of the motion, while the FAST token count follows the information
+content of the chunk (Table~\ref{tab:tokens}, Fig.~\ref{fig:tokens}). FAST needs about 4 to 5 times fewer tokens,
+at a larger reconstruction error. Its scale parameter trades the two: at 10 steps, scale 5 gives 9.6 tokens with
+error 0.027, and scale 20 gives 20.4 tokens with error 0.009. A BPE vocabulary fitted on LIBERO itself saves
+tokens only on long chunks (63.5 against 76.0 at 50 steps).
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Tokens per action chunk and mean reconstruction error on held-out LIBERO episodes}
+\label{tab:tokens}
+\begin{tabular}{rcccc}
+\toprule
+Chunk & Bins: tokens & Bins: error & FAST: tokens & FAST: error \\
+\midrule
+10 steps & 70 & 0.0023 & 15.6 / 34 & 0.017 \\
+25 steps & 175 & 0.0023 & 35.8 / 77 & 0.015 \\
+50 steps & 350 & 0.0023 & 76.0 / 131 & 0.017 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\linewidth]{action_tokenization_tokens_and_error.png}
+\caption{Mean tokens per chunk (left) and mean absolute reconstruction error (right) for 256-bin
+discretization, the universal FAST tokenizer and a FAST tokenizer fitted on LIBERO.}
+\label{fig:tokens}
+\end{figure*}
+
+\section{Robot Data Formats: RLDS and LeRobot}
+\label{sec:formats}
+
+OpenVLA trains on RLDS \cite{ramos2021rlds}, stored as TFRecord files, and LeRobot stores the same LIBERO
+demonstrations as parquet tables with AV1 video. Both were read and compared field by field; the RLDS files
+were read without TensorFlow. Table~\ref{tab:formats} summarizes the differences. The action (7 values) and the
+8-value robot state are the same in both. RLDS stores two JPEG images inside every step, together with the full
+instruction text, a reward and a discount; LeRobot stores images as separate videos indexed by timestamp, the
+instruction once per task, and precomputed normalization statistics. The LeRobot table takes 74 bytes per step,
+the RLDS record 36\,kB per step, almost all of it image data. All 27 RLDS episodes checked appear in the LeRobot
+dataset with identical actions and length.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{One time step of a LIBERO demonstration in the two formats}
+\label{tab:formats}
+\begin{tabular}{lll}
+\toprule
+Content & LeRobot & RLDS \\
+\midrule
+Action & 7 floats, parquet column & 7 floats \\
+Robot state & 8 floats & 8 floats + 7 joints \\
+Images & 2 AV1 videos & 2 JPEGs per step \\
+Language & task index & text in every step \\
+Reward, discount & not stored & stored \\
+Normalization stats & precomputed & not stored \\
+Size per step & 74\,B (no video) & 36\,kB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Forward Pass of Three Policies}
+\label{sec:internals}
+
+Every named module of a policy was wrapped to log, for one call that predicts an action chunk, which modules
+run, how often, and the shapes of their inputs and outputs. This was done for the PushT Diffusion Policy of
+Section~\ref{sec:pusht} (263\,M parameters), SmolVLA \cite{shukor2025smolvla} (\texttt{lerobot/smolvla\_base},
+450\,M) and \pifive{} (4.1\,B, built from its configuration with random weights, which gives the same shapes as
+the released model). In the Diffusion Policy, one chunk costs one image encoding and one U-Net pass per sampling
+step, which is why its latency is linear in the number of steps (Table~\ref{tab:heads}). In the two
+vision-language-action models, the vision-language backbone runs once per chunk on the images and the
+instruction, and a smaller action expert is evaluated once per flow-matching step, so each additional
+integration step adds one action-expert pass.
+
+\section{LIBERO Reproduction: Setup and Status}
+\label{sec:libero}
+
+The goal of this part is to reproduce the published LIBERO-Spatial results of OpenVLA \cite{kim2024openvla} and
+\pifive{} \cite{pi2025pi05} with the authors' own evaluation code, and then compare the two models under one
+protocol. Each model runs through its authors' script unchanged; a thin wrapper records time per model call,
+peak GPU memory, a video and the outcome of every episode. Both scripts use the 10 LIBERO-Spatial tasks with 50
+fixed initial states each (500 episodes), 10 settling steps, a limit of 220 steps and a $180^{\circ}$ image
+rotation. The models keep their own input settings, because their checkpoints were trained with them: OpenVLA
+uses the third-person camera only and predicts one action per call as 7 tokens, while \pifive{} uses both
+cameras and an 8-value state and predicts chunks of 10 actions, of which 5 are executed.
+
+OpenVLA is published with bfloat16 weights. Table~\ref{tab:precision} shows that bfloat16 fits on the 16\,GB
+GPU with about 0.5\,GB to spare and is also the fastest setting. 8-bit loading is 3.4 times slower, because the
+LLM.int8 method \cite{dettmers2022int8} splits each matrix product into an int8 part and a higher-precision part
+for outlier features, which is costly at batch size 1. The evaluation therefore uses bfloat16, the authors'
+setting. A 20-episode check gave 80\% success (16/20, 95\% interval 58\% to 92\%) against the published
+84.7\%. The full 500-episode evaluations of both models, which take about 9\,h per model on this GPU, are in
+progress.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{OpenVLA 7B on LIBERO-Spatial at three weight precisions (RTX A4000, 16\,GB)}
+\label{tab:precision}
+\begin{tabular}{lccc}
+\toprule
+Precision & Time/action & Model & GPU peak \\
+\midrule
+bfloat16 & 383\,ms & 14{,}768\,MiB & 15{,}810\,MiB \\
+8-bit & 1{,}292\,ms & 8{,}078\,MiB & 9{,}138\,MiB \\
+4-bit (FP4) & 484\,ms & 4{,}843\,MiB & 5{,}932\,MiB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+\label{sec:discussion}
+
+In the toy task and on PushT, the three expressive heads behaved alike once they had enough sampling steps,
+and differed mainly in the cost of a sample. On PushT this also held for a shortened DDPM sampler, which kept
+its success at 10 steps without retraining. At this scale, the number of network evaluations per chunk set the
+latency, and the choice between diffusion and flow matching had no measurable effect on success.
+
+The execution-horizon result is different. Re-planning after every action lowered success, although a
+closed-loop policy that re-plans more often would be expected to correct its errors sooner. One explanation
+is that consecutive chunks commit to different modes, so frequent re-planning produces motion that follows
+neither demonstration, while executing several actions from one chunk keeps one mode. This was not tested. If
+it holds, the drop should shrink when consecutive chunks are made consistent, for instance with temporal
+ensembling \cite{zhao2023act}.
+
+For OpenVLA and \pifive{}, these results identify two of the differences to test separately. \pifive{} predicts
+chunks of 10 actions and executes 5, while OpenVLA predicts one action per call; \pifive{} also uses a
+flow-matching head and additional inputs. The planned experiments are the execution-horizon sweep with three
+training seeds, an evaluation of the released PushT checkpoint, and the full LIBERO-Spatial evaluation of both
+models.
+
+\section{Limitations}
+
+Each PushT result comes from one training seed, so the intervals cover episode sampling and not training
+randomness. The PushT training is shorter than the reference recipes, and the released checkpoint was not
+evaluated, so the PushT numbers are not a reproduction of published results. With 150 episodes per setting,
+differences of a few points are within the noise; with 50 episodes per setting, the same holds for differences
+below about 15 to 20 points. The execution-horizon result rests on one seed and a post-hoc test. The toy task is two-dimensional
+and isolates multimodality only. Latency is model-only at batch size 1 on one GPU type.
+
+\section{Conclusion}
+
+With the network, data and training fixed, the choice of action head on PushT changed inference cost by an
+order of magnitude, with no change in success detectable at 150 episodes. Flow matching kept its success
+down to 5 integration steps and lost it at 1 to 2, consistent with the toy task, where a single step
+returns the conditional mean that regression predicts. For token-based policies, the action representation sets the decoding cost: FAST
+cuts the tokens per chunk by a factor of 4 to 5 against per-dimension binning, at a larger rounding error. The
+largest effect measured on PushT was that of the execution horizon, a 24-point drop when one action was executed
+per chunk instead of eight. Action chunking is therefore a candidate cause to test when comparing policies such
+as OpenVLA and \pifive{}. The LIBERO
+evaluation in progress is designed to make that comparison under one protocol.
+
+\section*{Code Availability}
+
+The code, configuration files and analysis scripts for every result in this report are available at
+\url{https://github.com/berito/robot-policy-evaluation} under the MIT license. OpenVLA and OpenPI are included
+as git submodules under their own licenses. The repository documents the command that reproduces each table.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
