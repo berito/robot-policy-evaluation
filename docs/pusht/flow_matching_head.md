@@ -10,7 +10,7 @@ Code: `packages/lerobot_policy_diffusion_fm/` (the head, as a LeRobot plugin) an
 the [README](../../README.md#reproducing-the-results); they write the full comparison to `results/diffusion_fm_pusht/`.
 
 ## How it was compared
-- Every setting is evaluated on the same 3 seeds × 50 episodes, so episode *i* of seed *s* starts from the same
+- Every setting is evaluated on the same 3 seeds x 50 episodes, so episode *i* of seed *s* starts from the same
   state for every setting. The heads are therefore compared episode by episode with an exact McNemar test, which
   only counts the episodes where the two settings disagree.
 - Latency: one action-chunk prediction on the GPU at batch size 1 (median of repeated calls).
@@ -19,8 +19,8 @@ the [README](../../README.md#reproducing-the-results); they write the full compa
 
 Fixed before the results were seen:
 - H-a (success): flow matching with 10 steps is not worse than DDPM with 100 steps. Agreed if its success is at
-  least as high, or the paired McNemar test gives p ≥ 0.05.
-- H-b (latency): flow matching with 10 steps is about 10× faster per chunk than DDPM with 100. Agreed if the
+  least as high, or the paired McNemar test gives p >= 0.05.
+- H-b (latency): flow matching with 10 steps is about 10x faster per chunk than DDPM with 100. Agreed if the
   ratio is at least 8.
 
 ## Results
@@ -52,10 +52,10 @@ Fixed before the results were seen:
 - **H-a held.** Flow matching with 10 steps solved 91 of 150 episodes, DDPM with 100 steps 92; the two disagree on
   71 episodes, split 35 to 36 (p = 1.0). No difference was detected. That is not proof that they are equal: with 150
   episodes, differences of a few points cannot be ruled out.
-- **H-b held.** 10.6× faster per chunk (103 ms vs. 1,098 ms).
+- **H-b held.** 10.6x faster per chunk (103 ms vs. 1,098 ms).
 - Latency depends only on the number of network passes: at the same step count the two heads cost the same. The gain
-  of flow matching is that it keeps its success with few steps (5 steps: 62%), while 1 to 2 steps clearly lose
-  success (47% to 49%).
+  of flow matching is that it keeps its success with few steps (5 steps: 62%), while 1 to 2 steps have lower point
+  estimates (47% to 49%; not tested pairwise).
 - In this setup, DDPM with 10 strided steps also did not lose detectably (58.0%), so the advantage over a shortened
   diffusion sampler is small and not significant (p = 0.72).
 - The two training losses are different quantities (noise vs. velocity), so their values cannot be compared.

@@ -14,16 +14,16 @@ One or two sentences: which model and checkpoint, and what you wanted to find ou
 | Code | `third_party/<repo>`, commit `<hash>` |
 | Evaluation script | `<path in their repo>`, run unchanged |
 | Checkpoint | `<Hub id or bucket path>` |
-| Published result | <number ± spread>, <seeds and episodes>, <where in the paper> |
+| Published result | <number +/- spread>, <seeds and episodes>, <where in the paper> |
 
 ## The model in brief
 
 What it sees (cameras, robot state, language), how it outputs actions (tokens, regression, diffusion, flow
 matching), how many actions it predicts and executes per call, and its size.
 
-## Running it on our GPU
+## Running it
 
-Memory, time per model call and total run time, from the comparison table. Say if anything had to change to fit,
+The GPU it ran on, memory, time per model call and total run time, from the comparison table. Say if anything had to change to fit,
 such as a lower precision, and why.
 
 ## Same as the published setup

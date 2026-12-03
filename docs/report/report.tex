@@ -35,12 +35,12 @@ collides with the obstacle in 100\% of 500 samples, while tokens, diffusion and 
 1.2\% and 2.8\%. On PushT, a Diffusion Policy trained from scratch reaches 61.3\% success (92/150, 95\% Wilson
 interval 53.3\% to 68.8\%); replacing only its DDPM head with a flow-matching head gives 60.7\% with 10 Euler
 steps, with no difference detected by an exact paired McNemar test ($p=1.0$), at 103\,ms instead of 1{,}098\,ms
-per action chunk. Below five integration steps, flow matching loses success (47.3\% to 49.3\%). Executing one action per predicted chunk instead of eight lowers success by 24 points (one seed, $p=0.023$, a
+per action chunk. Below five integration steps, flow matching has lower point estimates of success (47.3\% to 49.3\%; not tested pairwise). Executing one action per predicted chunk instead of eight lowers success by 24 points (one seed, $p=0.023$, a
 post-hoc test). Across all 1{,}693 LIBERO demonstrations, FAST tokenization needs 4 to 5 times fewer tokens than
 256-bin discretization at a larger reconstruction error (0.017 against 0.0023). The report also compares the
-RLDS and LeRobot storage formats, traces one forward pass through three policies, and describes an evaluation
-of OpenVLA and \pifive{} on LIBERO-Spatial with the authors' own code on a single 16\,GB GPU, which is in
-progress. Every success rate is reported with a 95\% interval, and settings evaluated on the same episodes are
+RLDS and LeRobot storage formats, traces one forward pass through three policies, and describes a protocol for
+evaluating OpenVLA and \pifive{} on LIBERO-Spatial with the authors' own code on a single 16\,GB GPU, with a
+first 20-episode check of OpenVLA. Every success rate is reported with a 95\% interval, and settings evaluated on the same episodes are
 compared episode by episode.
 \end{abstract}
 
@@ -69,8 +69,8 @@ evaluation protocol. Section~\ref{sec:toy} isolates the multimodality argument o
 Section~\ref{sec:pusht} replaces the action head of a trained Diffusion Policy and measures the effect of the
 number of sampling steps and of the execution horizon. Sections~\ref{sec:tokens} and~\ref{sec:formats} study
 action tokenization and data storage on LIBERO \cite{liu2023libero}. Section~\ref{sec:internals} traces the
-forward pass of three policies, and Section~\ref{sec:libero} describes the LIBERO evaluation of OpenVLA and
-\pifive{}, which is in progress.
+forward pass of three policies, and Section~\ref{sec:libero} describes the LIBERO evaluation protocol for OpenVLA and
+\pifive{} and a first check of OpenVLA.
 
 \section{Background}
 \label{sec:background}
@@ -246,7 +246,7 @@ The policy follows the released LeRobot Diffusion Policy \cite{chi2023diffusion}
 on a 132-dimensional vector of image and state features. It predicts a chunk of 16 actions, of which 8 are
 executed before the next prediction. The model has 263\,M parameters, 252\,M of them in the U-Net. Training runs
 for 50{,}000 steps with batch size 64 and Adam (learning rate $10^{-4}$, cosine schedule, 500 warm-up steps);
-it takes 2.2\,h and 11.4\,GB of GPU memory. Evaluation uses three seeds of 50 episodes each.
+it takes 2.2\,h and 11.1\,GiB of GPU memory. Evaluation uses three seeds of 50 episodes each.
 
 Table~\ref{tab:hparams} lists the settings.
 
@@ -271,7 +271,7 @@ DDPM & 100 training steps, $\epsilon$-prediction \\
 Optimizer & Adam, lr $10^{-4}$, cosine, 500 warm-up \\
 Batch size / steps & 64 / 50{,}000 \\
 Training seed & 1000 \\
-Training time / memory & 2.2\,h / 11.4\,GB \\
+Training time / memory & 2.2\,h / 11.1\,GiB \\
 Evaluation & 3 seeds $\times$ 50 episodes, 300-step limit \\
 \bottomrule
 \end{tabular}
@@ -395,7 +395,7 @@ quantized coefficients with byte-pair encoding \cite{pertsch2025fast}.
 
 Binning costs 7 tokens per step regardless of the motion, while the FAST token count follows the information
 content of the chunk (Table~\ref{tab:tokens}, Fig.~\ref{fig:tokens}). FAST needs about 4 to 5 times fewer tokens,
-at a larger reconstruction error. Its scale parameter trades the two: at 10 steps, scale 5 gives 9.6 tokens with
+at a larger reconstruction error. With a BPE vocabulary fitted on LIBERO, its scale parameter trades the two: at 10 steps, scale 5 gives 9.6 tokens with
 error 0.027, and scale 20 gives 20.4 tokens with error 0.009. A BPE vocabulary fitted on LIBERO itself saves
 tokens only on long chunks (63.5 against 76.0 at 50 steps).
 
@@ -487,8 +487,8 @@ GPU with about 0.5\,GB to spare and is also the fastest setting. 8-bit loading i
 LLM.int8 method \cite{dettmers2022int8} splits each matrix product into an int8 part and a higher-precision part
 for outlier features, which is costly at batch size 1. The evaluation therefore uses bfloat16, the authors'
 setting. A 20-episode check gave 80\% success (16/20, 95\% interval 58\% to 92\%) against the published
-84.7\%. The full 500-episode evaluations of both models, which take about 9\,h per model on this GPU, are in
-progress.
+84.7\%. A full 500-episode evaluation of OpenVLA is estimated at about 9\,h on this GPU (about 63\,s per episode); the
+full evaluations of both models are not part of this report.
 
 \begin{table}[t]
 \centering
@@ -524,7 +524,7 @@ ensembling \cite{zhao2023act}.
 
 For OpenVLA and \pifive{}, these results identify two of the differences to test separately. \pifive{} predicts
 chunks of 10 actions and executes 5, while OpenVLA predicts one action per call; \pifive{} also uses a
-flow-matching head and additional inputs. The planned experiments are the execution-horizon sweep with three
+flow-matching head and additional inputs. Three experiments would test these points: the execution-horizon sweep with three
 training seeds, an evaluation of the released PushT checkpoint, and the full LIBERO-Spatial evaluation of both
 models.
 
@@ -547,7 +547,7 @@ cuts the tokens per chunk by a factor of 4 to 5 against per-dimension binning, a
 largest effect measured on PushT was that of the execution horizon, a 24-point drop when one action was executed
 per chunk instead of eight. Action chunking is therefore a candidate cause to test when comparing policies such
 as OpenVLA and \pifive{}. The LIBERO
-evaluation in progress is designed to make that comparison under one protocol.
+protocol described here is designed to make that comparison.
 
 \section*{Code Availability}
 

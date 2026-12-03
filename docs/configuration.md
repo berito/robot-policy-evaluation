@@ -8,7 +8,7 @@ Set them in the shell before a command (`PROFILE=quick bash ...`). `env.sh` give
 
 | Variable | Default | Effect |
 |---|---|---|
-| `PROFILE` | `full` | `quick` runs every stage with a few steps and episodes, to check a pipeline in minutes before the real run |
+| `PROFILE` | `full` | `quick` runs every stage of a PushT experiment with a few steps and episodes, to check the pipeline in minutes before the real run |
 | `OUT_DIR` | `outputs/` | where runs write checkpoints, raw evaluation output and logs |
 | `RESULTS_DIR` | `results/` | where summaries, tables, charts and short videos go |
 | `TRAIN_SEED` | from the settings file | train the same experiment with another seed, in its own run folder `<RUN_NAME>_train_seed<seed>` |
@@ -71,11 +71,12 @@ list them.
 ## Where results go
 | Command | Writes |
 |---|---|
+| `scripts/lerobot/measure_train_speed.sh` | `results/<RUN_NAME>/train_speed.json` |
 | `scripts/lerobot/train.sh` | `outputs/train/<RUN_NAME>/`, `results/<RUN_NAME>/train_summary.json` |
 | `scripts/lerobot/evaluate.sh` | `outputs/eval/<RUN_NAME>[/<variant>]/seed_*/`, `results/<RUN_NAME>/eval_summary.json` |
 | `scripts/lerobot/benchmark_latency.sh` | `results/<RUN_NAME>/latency.json` |
 | `python -m robot_policy_eval.compare_evals` | `results/comparisons/<settings>/comparison.{md,json}` |
-| `scripts/libero/run_suite.sh` | `outputs/libero_eval/<run>/` (per task: episodes, videos; `summary.md`) |
+| `scripts/libero/run_suite.sh` | `outputs/libero_eval/<run>/` (per task: episodes, videos; `summary.json`, `summary.md`) |
 | `python -m robot_policy_eval.libero.compare` | `results/libero/<runs>/comparison.{md,json}` |
 
-Every command a script runs is appended to `outputs/commands.log`.
+Commands run through the `run` helper (`scripts/lib/common.sh`) are appended to `outputs/commands.log`.

@@ -28,8 +28,9 @@ POLICY_ARGS=("${POLICY_ARGS[@]/--policy.horizon=16/--policy.horizon=32}")
 ```
 
 Training options that are not `--policy.*` arguments, such as the learning rate, go in `TRAIN_ARGS`. If the change
-needs no retraining (a different sampler, fewer steps), add it to `EVAL_VARIANTS` instead and evaluate the same
-model twice.
+needs no retraining (a different sampler, fewer steps), add it to `EVAL_VARIANTS` in the baseline's settings file
+instead. `evaluate.sh` then also evaluates the variant into `outputs/eval/<RUN_NAME>/<variant>/`, and
+`python -m robot_policy_eval.compare_evals <RUN_NAME> <RUN_NAME>/<variant>` compares the two.
 
 Check that it runs, then run it for real:
 
@@ -42,11 +43,11 @@ python -m robot_policy_eval.compare_evals baseline=diffusion_pusht horizon32=dif
 ```
 
 The last command compares each episode of the new setting with the same episode of the baseline and writes a table
-to `results/comparisons/`. To see how much the result depends on the training seed, train again with
-`TRAIN_SEED=2000 bash scripts/lerobot/train.sh $CFG`.
+to `results/comparisons/`. To see how much the result depends on the training seed, run `train.sh` and `evaluate.sh` again with
+`TRAIN_SEED=2000` in front; the run is named `<RUN_NAME>_train_seed2000`.
 
 Decide what result would confirm your idea before you look at the numbers, and keep the sample size in mind: with
-50 episodes, a difference has to be around 15 points before it shows up.
+150 episodes (3 seeds x 50), the 95% interval of a success rate is about +/- 8 points.
 
 To compare against a released policy instead of one you trained, set `POLICY_PATH` to its Hugging Face id in a
 settings file and run only `evaluate.sh`.
@@ -60,6 +61,7 @@ settings file and run only `evaluate.sh`.
    `openvla_eval.py` if the model runs in the same process, or `pi05_eval.py` if it runs behind a policy server.
 3. Add `configs/libero/models/<model>.env`: which environment and script to use, the checkpoint, and the server
    command if there is one. `run_suite.sh` and `download_checkpoints.sh` read this file, so they need no changes.
+   Download the checkpoint with `bash scripts/setup/download_checkpoints.sh <model>`.
 4. Add the paper's numbers to `configs/libero/published_results.json`.
 5. Try two episodes first (`run_suite.sh <model> <model>_check 2 "0"`) to see the memory use and speed, then run
    the full suite.

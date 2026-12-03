@@ -29,9 +29,9 @@ It writes camera frames, two videos and a JSON summary to `results/libero_basics
   10 "wait" steps in which the robot does nothing while the objects settle.
 
 ## Observation
-- `agentview_image`: third-person camera, 256 × 256 × 3.
-- `robot0_eye_in_hand_image`: wrist camera, 256 × 256 × 3.
-- **The images come out upside down** (left). Both OpenVLA and OpenPI rotate them by 180° (`img[::-1, ::-1]`,
+- `agentview_image`: third-person camera, 256 x 256 x 3.
+- `robot0_eye_in_hand_image`: wrist camera, 256 x 256 x 3.
+- **The images come out upside down** (left). Both OpenVLA and OpenPI rotate them by 180 degrees (`img[::-1, ::-1]`,
   right) because the training data was stored that way.
 
   ![Raw camera image](../images/libero_agentview_raw.png) ![Rotated camera image](../images/libero_agentview_rotated.png)

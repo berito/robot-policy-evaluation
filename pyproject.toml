@@ -9,7 +9,7 @@ description = "Reproducible experiments on robot policies and their action repre
 readme = "README.md"
 license = { file = "LICENSE" }
 # The main environment. OpenVLA, OpenPI and the LIBERO simulator need other Python and package versions and get
-# their own environments (scripts/setup/). The shared code in src/ uses only the standard library, so those
+# their own environments (scripts/setup/). The statistics, summary and comparison code in src/ uses only the standard library, so those
 # environments import it through PYTHONPATH (set by env.sh), down to Python 3.8.
 requires-python = ">=3.12,<3.13"
 # Direct dependencies, pinned to the versions the published results were produced with; uv.lock pins the rest.

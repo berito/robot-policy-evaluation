@@ -6,21 +6,21 @@ your home directory's caches. Delete the repository folder and everything is gon
 
 ## Requirements
 - Linux with an NVIDIA GPU and driver (tested: Ubuntu 22.04, RTX A4000 16 GB, NVIDIA driver 580).
-  Measured peak GPU memory: PushT training 11.4 GB, OpenVLA in bf16 15.8 GB.
+  Measured peak GPU memory: PushT training 11.1 GiB, OpenVLA in bf16 15.4 GiB.
 - [`uv`](https://docs.astral.sh/uv/) (installs the right Python versions by itself), `git`, `ffmpeg` (videos).
 - Disk: about 30 GB for the environments, plus about 30 GB for the LIBERO checkpoints.
 - No CUDA compiler is needed: every GPU package comes as a prebuilt wheel.
 
 ## Get the code
 ```bash
-git clone --recursive <repository URL> robot-policy-evaluation
+git clone --recursive https://github.com/berito/robot-policy-evaluation.git
 cd robot-policy-evaluation
 # if you cloned without --recursive:
 git submodule update --init --recursive
 source env.sh            # run this in every new shell
 ```
 
-`third_party/` holds the authors' repositories as git submodules, pinned to the commits we used:
+`third_party/` holds the authors' repositories as git submodules, pinned to these commits:
 [OpenPI](https://github.com/Physical-Intelligence/openpi) (215abfb, also provides LIBERO) and
 [OpenVLA](https://github.com/openvla/openvla) (c8f03f4).
 
@@ -42,7 +42,7 @@ ones; the comments in `scripts/setup/install_openvla.sh` say why for each.
 
 ## Checkpoints and data
 ```bash
-bash scripts/setup/download_checkpoints.sh                         # every model's LIBERO-Spatial checkpoint
+bash scripts/setup/download_checkpoints.sh                         # every model's LIBERO-Spatial checkpoint (π0.5 needs the OpenPI environment)
 bash scripts/setup/download_checkpoints.sh openvla                 # or only one: pi05 | openvla
 bash scripts/setup/download_checkpoints.sh --suite libero_goal openvla   # OpenVLA has one checkpoint per suite
 ```
@@ -53,7 +53,7 @@ bash scripts/setup/download_checkpoints.sh --suite libero_goal openvla   # OpenV
 | OpenVLA LIBERO-Spatial checkpoint | `openvla/openvla-7b-finetuned-libero-spatial` (Hugging Face) | 15 GB |
 
 The π0.5 download uses `scripts/setup/download_gcs_checkpoint.py` instead of OpenPI's own downloader: it adds
-timeouts, resumes partial files and checks every file's CRC32C checksum. Datasets (`lerobot/pusht`,
+timeouts, resumes partial files and checks every file against Google's stored checksum (MD5, or CRC32C for multi-part uploads). Datasets (`lerobot/pusht`,
 `lerobot/libero`, ...) download on first use.
 
 ## Check the installation
@@ -79,15 +79,15 @@ Each run writes `outputs/libero_eval/<name>/` with a log, a video per episode an
 | Symptom | Cause and fix |
 |---|---|
 | `port 8765 is already in use` from `run_suite.sh pi05` | another process uses the port: `SERVER_PORT=<free port> bash scripts/libero/run_suite.sh pi05 ...` |
-| CUDA out of memory with OpenVLA | bf16 needs 15.8 GB, so the GPU must be otherwise empty (`nvidia-smi`); on a smaller GPU use `--quant 4bit`, which is smaller and faster than 8-bit (see [openvla_precision.md](libero/openvla_precision.md)) and should be reported as a change from the published setup |
+| CUDA out of memory with OpenVLA | bf16 needs 15.4 GiB, so the GPU must be otherwise empty (`nvidia-smi`); on a smaller GPU use `--quant 4bit`, which is smaller and faster than 8-bit (see [openvla_precision.md](libero/openvla_precision.md)) and should be reported as a change from the published setup |
 | `EGL` / `OpenGL` errors from MuJoCo | headless rendering needs the NVIDIA EGL library; `env.sh` sets `MUJOCO_GL=egl`, so check that it was sourced and that the driver is installed |
 | LIBERO asks where to store its files | `env.sh` was not sourced (it sets `LIBERO_CONFIG_PATH`), or `install_libero_client.sh` has not been run |
 | π0.5 download stalls | rerun `download_checkpoints.sh pi05`: it resumes and checks every file |
-| A run stopped (crash, reboot, closed terminal) | rerun the same command: finished tasks, seeds and checkpoints are skipped. Start long runs in `tmux` so they survive a closed terminal |
-| `another process is running ...` | a run with the same name is still going (each run folder has a lock); wait, or choose another name |
+| A run stopped (crash, reboot, closed terminal) | rerun the same command: training resumes from its last checkpoint, and finished seeds and tasks are skipped |
+| `another process is running / training / evaluating ...` | a run with the same name is still going (each run folder has a lock); wait, or choose another name |
 
 ## Notes
 - TensorFlow is used by OpenVLA's evaluation only for the image center crop; our wrapper keeps it on the CPU,
   since otherwise it reserves the whole GPU.
-- Shared helper code (`src/robot_policy_eval/`) uses only the standard library, so `env.sh` puts it on
-  `PYTHONPATH` for every environment, including the Python 3.8 one.
+- `env.sh` puts the shared code (`src/robot_policy_eval/`) on `PYTHONPATH` for every environment, including the
+  Python 3.8 one. The statistics, summary and comparison modules need only the standard library.
